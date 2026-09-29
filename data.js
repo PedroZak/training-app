@@ -133,6 +133,7 @@ const Store = {
       workoutOrder: ['A', 'B', 'C', 'D'], // ordem das abas; treinos arquivados continuam aqui (histórico)
       retiredExercises: [], // células trocadas/removidas: mantidas para o calendário continuar mostrando os nomes
       weightMemory: {}, // exerciseId -> { weight, bestWeight, weightUpdatedAt }: a carga volta quando o exercício voltar
+      weightLog: [], // { exerciseId, weight, dateISO } — 1 ponto por exercício por dia, para o gráfico de evolução
     };
   },
 
@@ -157,6 +158,7 @@ const Store = {
       w.exercises.forEach(backfillBest);
     }
     d.retiredExercises.forEach(backfillBest);
+    if (!Array.isArray(d.weightLog)) d.weightLog = [];
     if (!d.weightMemory || typeof d.weightMemory !== 'object') {
       d.weightMemory = {};
       const cells = [...Object.values(d.workouts).flatMap((w) => w.exercises), ...d.retiredExercises];

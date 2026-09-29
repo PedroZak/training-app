@@ -355,3 +355,25 @@ button { font-family: inherit; }
 .cardio-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cardio-card .cardio-btn { width: auto; padding: 10px 14px; font-size: 14px; white-space: nowrap; }
 .cardio-card .cardio-done { color: var(--success); border-color: var(--success); white-space: nowrap; }
+
+/* Evolução (gráficos) */
+.evo-select-row { margin-bottom: 10px; }
+.evo-select-row select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 700; font-family: inherit; }
+.evo-stats { display: flex; gap: 18px; margin: 10px 2px 4px; flex-wrap: wrap; }
+.evo-stat .value { font-size: 18px; font-weight: 800; }
+.evo-stat .label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .3px; margin-top: 1px; }
+.evo-chart { width: 100%; height: auto; display: block; margin-top: 6px; }
+.evo-chart .line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.evo-chart .area { fill: var(--accent); opacity: .08; }
+.evo-chart .dot { fill: var(--accent); }
+.evo-chart .dot.pr { fill: var(--gold); }
+.evo-chart .grid { stroke: var(--border); stroke-width: 1; }
+.evo-chart text { fill: var(--text-dim); font-size: 9.5px; font-family: 'Inter', sans-serif; }
+.evo-chart text.pr { fill: var(--gold); font-weight: 700; }
+.evo-bars .bar { fill: var(--accent); }
+.evo-bars .bar.cardio { fill: var(--success); }
+.evo-bars text { fill: var(--text-dim); font-size: 9.5px; font-family: 'Inter', sans-serif; }
+.evo-bars text.count { fill: var(--text); font-weight: 700; font-size: 11px; }
+.evo-legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
+.evo-legend .item { display: flex; align-items: center; gap: 5px; }
+.evo-legend .dot { width: 8px; height: 8px; border-radius: 50%; }

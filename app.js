@@ -50,7 +50,7 @@ function boot() {
   wireMediaFallback();
   wirePicker();
   renderAll();
-  if (['workouts', 'calendar', 'settings'].includes(ui.view)) switchView(ui.view);
+  if (['workouts', 'calendar', 'evolution', 'settings'].includes(ui.view)) switchView(ui.view);
   setInterval(tickTimerDisplay, 1000);
   initCatalog();
 
@@ -63,6 +63,7 @@ function renderAll() {
   renderHome();
   renderWorkoutsTab();
   renderCalendar();
+  renderEvolution();
   renderSettings();
 }
 
@@ -377,8 +378,37 @@ function saveWeight(exId, value) {
     }
   }
   rememberWeight(ex);
+  logWeightHistory(ex);
   Store.save();
   renderHome();
+}
+
+// Guarda 1 ponto por exercício por dia (edições no mesmo dia atualizam o ponto, não duplicam).
+// Fica preso ao exerciseId (não ao id da célula), então sobrevive a trocas de exercício.
+function logWeightHistory(ex) {
+  if (!ex.exerciseId) return;
+  const numeric = parseFloat(String(ex.weight).replace(',', '.'));
+  if (!Number.isFinite(numeric) || numeric <= 0) return;
+  const dateISO = todayISO();
+  const existing = state.weightLog.find((h) => h.exerciseId === ex.exerciseId && h.dateISO === dateISO);
+  if (existing) existing.weight = numeric;
+  else state.weightLog.push({ exerciseId: ex.exerciseId, weight: numeric, dateISO });
+}
+
+// Cria um ponto inicial por exercício com peso conhecido (weightMemory) mas ainda sem nenhum
+// ponto no histórico. Idempotente (por exerciseId+data), então é seguro chamar sempre — inclusive
+// antes de vincular ao catálogo (quando weightMemory ainda está vazia) e de novo depois.
+// Não reconstrói o passado — é só o ponto de partida do gráfico.
+function seedWeightHistory() {
+  let n = 0;
+  for (const [exerciseId, mem] of Object.entries(state.weightMemory)) {
+    if (state.weightLog.some((h) => h.exerciseId === exerciseId)) continue;
+    const numeric = parseFloat(String(mem.weight).replace(',', '.'));
+    if (!Number.isFinite(numeric) || numeric <= 0) continue;
+    state.weightLog.push({ exerciseId, weight: numeric, dateISO: mem.weightUpdatedAt || todayISO() });
+    n++;
+  }
+  if (n) Store.save();
 }
 
 function finishWorkout() {
@@ -793,6 +823,155 @@ function showDayDetail(iso) {
 }
 
 // ---------------------------------------------------------------------------
+// EVOLUÇÃO (gráficos)
+// ---------------------------------------------------------------------------
+function svgPoint(x, y, d = 1) { return `${x.toFixed(d)},${y.toFixed(d)}`; }
+
+// Linha com pontos (destaca em dourado o ponto que era o recorde até então), eixo Y com min/máx.
+function buildWeightChartSVG(points) {
+  const W = 320, H = 170, padL = 34, padR = 12, padT = 16, padB = 22;
+  const xs = points.map((p) => new Date(p.dateISO + 'T00:00:00').getTime());
+  const ys = points.map((p) => p.weight);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  let minY = Math.min(...ys), maxY = Math.max(...ys);
+  if (minY === maxY) { minY -= 1; maxY += 1; }
+  const pad = (maxY - minY) * 0.15;
+  minY = Math.max(0, minY - pad); maxY += pad;
+  const X = (t) => padL + (maxX === minX ? (W - padL - padR) / 2 : ((t - minX) / (maxX - minX)) * (W - padL - padR));
+  const Y = (v) => H - padB - ((v - minY) / (maxY - minY)) * (H - padT - padB);
+
+  let runningMax = -Infinity;
+  const coords = points.map((p, i) => {
+    const isPR = p.weight > runningMax;
+    if (p.weight > runningMax) runningMax = p.weight;
+    return { x: X(xs[i]), y: Y(p.weight), isPR, p };
+  });
+  const line = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${svgPoint(c.x, c.y)}`).join(' ');
+  const area = `${line} L${svgPoint(coords.at(-1).x, H - padB)} L${svgPoint(coords[0].x, H - padB)} Z`;
+  const dots = coords.map((c) => `<circle class="dot${c.isPR ? ' pr' : ''}" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${c.isPR ? 4.5 : 3}"></circle>`).join('');
+  const gridY = [minY, (minY + maxY) / 2, maxY];
+  const grid = gridY.map((v) => `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"></line><text x="${padL - 6}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${Math.round(v)}</text>`).join('');
+  const firstLbl = formatDatePt(points[0].dateISO).slice(0, 5);
+  const lastLbl = formatDatePt(points.at(-1).dateISO).slice(0, 5);
+  const labels = `<text x="${padL}" y="${H - 4}" text-anchor="start">${firstLbl}</text>` + (points.length > 1 ? `<text x="${W - padR}" y="${H - 4}" text-anchor="end">${lastLbl}</text>` : '');
+
+  return `<svg class="evo-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de peso">
+    ${grid}<path class="area" d="${area}"></path><path class="line" d="${line}"></path>${dots}${labels}
+  </svg>`;
+}
+
+// Barras: sessões por semana (últimas 8), separando cardio dos treinos de peso.
+function buildFrequencyChartSVG(weeks) {
+  const W = 320, H = 130, padL = 4, padR = 4, padT = 10, padB = 22, gap = 6;
+  const max = Math.max(1, ...weeks.map((w) => w.weight + w.cardio));
+  const bw = (W - padL - padR - gap * (weeks.length - 1)) / weeks.length;
+  const scale = (n) => (n / max) * (H - padT - padB);
+  let bars = '';
+  weeks.forEach((w, i) => {
+    const x = padL + i * (bw + gap);
+    const hW = scale(w.weight), hC = scale(w.cardio);
+    let y = H - padB;
+    if (hC > 0) { bars += `<rect class="bar cardio" x="${x.toFixed(1)}" y="${(y - hC).toFixed(1)}" width="${bw.toFixed(1)}" height="${hC.toFixed(1)}" rx="2"></rect>`; y -= hC; }
+    if (hW > 0) { bars += `<rect class="bar" x="${x.toFixed(1)}" y="${(y - hW).toFixed(1)}" width="${bw.toFixed(1)}" height="${hW.toFixed(1)}" rx="2"></rect>`; y -= hW; }
+    const total = w.weight + w.cardio;
+    if (total > 0) bars += `<text class="count" x="${(x + bw / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle">${total}</text>`;
+    bars += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${w.label}</text>`;
+  });
+  return `<svg class="evo-chart evo-bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="Treinos por semana">${bars}</svg>`;
+}
+
+// Segunda-feira da semana ISO de uma data (para agrupar por semana).
+function isoWeekStart(d) {
+  const x = new Date(d);
+  const dow = (x.getDay() + 6) % 7; // 0=segunda
+  x.setDate(x.getDate() - dow);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+function last8WeeksData() {
+  const start0 = isoWeekStart(new Date());
+  const weeks = [];
+  for (let i = 7; i >= 0; i--) {
+    const start = new Date(start0); start.setDate(start.getDate() - i * 7);
+    const end = new Date(start); end.setDate(end.getDate() + 7);
+    weeks.push({ start, end, label: `${String(start.getDate()).padStart(2, '0')}/${String(start.getMonth() + 1).padStart(2, '0')}`, weight: 0, cardio: 0 });
+  }
+  for (const log of state.logs) {
+    const d = new Date(log.dateISO + 'T00:00:00');
+    const wk = weeks.find((w) => d >= w.start && d < w.end);
+    if (!wk) continue;
+    if (log.workoutId === 'CARDIO') wk.cardio++; else wk.weight++;
+  }
+  return weeks;
+}
+
+// Exercícios com histórico, mais recentes primeiro; nome resolvido pelo catálogo (sobrevive a trocas).
+function exercisesWithHistory() {
+  const byId = new Map();
+  for (const h of state.weightLog) {
+    const cur = byId.get(h.exerciseId);
+    if (!cur || h.dateISO > cur.lastDate) byId.set(h.exerciseId, { exerciseId: h.exerciseId, lastDate: h.dateISO });
+  }
+  return [...byId.values()]
+    .map((x) => ({ ...x, name: (Catalog.get(x.exerciseId) || {}).name_pt || x.exerciseId }))
+    .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || a.name.localeCompare(b.name, 'pt'));
+}
+
+let evoExerciseId = null;
+
+function renderEvolution() {
+  const wrap = document.getElementById('evolution-view');
+  const ui = readUI();
+  const list = exercisesWithHistory();
+  if (!evoExerciseId || !list.some((x) => x.exerciseId === evoExerciseId)) {
+    evoExerciseId = (list.some((x) => x.exerciseId === ui.evoExerciseId) ? ui.evoExerciseId : null) || (list[0] && list[0].exerciseId) || null;
+  }
+
+  const weeks = last8WeeksData();
+  const freqCard = `
+    <div class="card">
+      <h2 style="font-size:16px;margin-bottom:2px">Treinos por semana</h2>
+      <p class="ex-meta" style="margin-bottom:4px">Últimas 8 semanas, contando treinos de peso e cardio.</p>
+      ${buildFrequencyChartSVG(weeks)}
+      <div class="evo-legend">
+        <div class="item"><span class="dot" style="background:var(--accent)"></span>Treino de peso</div>
+        <div class="item"><span class="dot" style="background:var(--success)"></span>Cardio</div>
+      </div>
+    </div>`;
+
+  let weightCard;
+  if (!list.length) {
+    weightCard = `<div class="card"><h2 style="font-size:16px;margin-bottom:6px">Peso por exercício</h2>
+      <div class="empty-state">Ainda sem histórico. Registre pesos nos exercícios (aba Hoje) para ver a evolução aqui — cada dia com peso registrado vira um ponto no gráfico.</div></div>`;
+  } else {
+    const points = state.weightLog.filter((h) => h.exerciseId === evoExerciseId).sort((a, b) => a.dateISO.localeCompare(b.dateISO));
+    const first = points[0].weight, last = points.at(-1).weight, best = Math.max(...points.map((p) => p.weight));
+    const diff = last - first;
+    const diffTxt = points.length > 1 ? `${diff > 0 ? '+' : ''}${diff.toFixed(1)} kg desde o 1º registro` : 'só 1 registro ainda';
+    weightCard = `
+      <div class="card">
+        <h2 style="font-size:16px;margin-bottom:8px">Peso por exercício</h2>
+        <div class="evo-select-row"><select id="evo-exercise-select" aria-label="Escolher exercício">
+          ${list.map((x) => `<option value="${escapeHtml(x.exerciseId)}" ${x.exerciseId === evoExerciseId ? 'selected' : ''}>${escapeHtml(x.name)}</option>`).join('')}
+        </select></div>
+        ${buildWeightChartSVG(points)}
+        <div class="evo-stats">
+          <div class="evo-stat"><div class="value tnum">${last} kg</div><div class="label">Atual</div></div>
+          <div class="evo-stat"><div class="value tnum">${best} kg</div><div class="label">Recorde</div></div>
+          <div class="evo-stat"><div class="value tnum">${points.length}</div><div class="label">Registros</div></div>
+        </div>
+        <p class="ex-meta" style="margin-top:6px">${diffTxt}</p>
+      </div>`;
+  }
+
+  wrap.innerHTML = weightCard + freqCard;
+
+  const sel = document.getElementById('evo-exercise-select');
+  if (sel) sel.addEventListener('change', () => { evoExerciseId = sel.value; saveUI({ evoExerciseId }); renderEvolution(); });
+}
+
+// ---------------------------------------------------------------------------
 // AJUSTES
 // ---------------------------------------------------------------------------
 function renderSettings() {
@@ -1183,6 +1362,7 @@ async function initCatalog() {
   } catch (e) { storagePersisted = null; }
   await Catalog.load();
   seedWeightMemory();
+  seedWeightHistory();
   renderAll();
   maybeOfferMigration();
 }
@@ -1225,6 +1405,7 @@ function runMigration() {
   try {
     const rep = Catalog.apply(state);
     seedWeightMemory();
+    seedWeightHistory();
     Store.save();
     showToast(`${rep.linked} exercícios vinculados ao catálogo.`);
   } catch (e) {
