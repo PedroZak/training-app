@@ -504,17 +504,25 @@ function wireTimerControls() {
   });
 }
 
+// Fim do descanso: volume 0.5 (era 0.2, ~8 dB mais alto), mantido por 0,25s antes de decair para
+// ser percebido melhor. O contexto é fechado ao terminar: sem isso, vários descansos num treino
+// acumulam contextos abertos e o navegador pode parar de tocar o som.
+const BEEP_VOLUME = 0.5;
 function beep() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.connect(g); g.connect(ctx.destination);
     o.frequency.value = 880;
-    g.gain.setValueAtTime(0.2, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    o.start();
-    o.stop(ctx.currentTime + 0.6);
+    const t = ctx.currentTime;
+    g.gain.setValueAtTime(BEEP_VOLUME, t);
+    g.gain.setValueAtTime(BEEP_VOLUME, t + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    o.onended = () => ctx.close();
+    o.start(t);
+    o.stop(t + 0.7);
   } catch (e) { /* sem áudio disponível */ }
 }
 
