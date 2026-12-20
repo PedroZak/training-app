@@ -5,6 +5,11 @@ const WEEKDAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sext
 const WEEKDAY_SHORT = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
 let editorWorkoutId = null; // qual treino está aberto no editor (Treinos tab)
+let workoutsSub = 'lib'; // sub-aba de Treinos: 'lib' (Biblioteca) | 'build' (Montar treino)
+let editTagId = null; // tag que está sendo montada
+let libOpenTag; // tag aberta na Biblioteca (undefined = a atual)
+let libOpenWorkout = null; // treino aberto para visualização
+const expandedLib = new Set(); // fotos abertas na visualização da Biblioteca
 let calCursor = new Date(); // mês visível no calendário
 let calSelectedDate = null;
 
@@ -55,6 +60,10 @@ function boot() {
   // restaura a tela em que o usuário estava (puxar para atualizar não pode voltar para a Home)
   const ui = readUI();
   if (ui.editorWorkoutId) editorWorkoutId = ui.editorWorkoutId;
+  if (ui.workoutsSub === 'build') workoutsSub = 'build';
+  if (ui.editTagId) editTagId = ui.editTagId;
+  if (ui.libOpenTag !== undefined) libOpenTag = ui.libOpenTag;
+  if (ui.libOpenWorkout) libOpenWorkout = ui.libOpenWorkout;
   if (/^\d{4}-\d{2}$/.test(ui.cal || '')) calCursor = new Date(Number(ui.cal.slice(0, 4)), Number(ui.cal.slice(5)) - 1, 1);
   if (ui.calSelectedDate) calSelectedDate = ui.calSelectedDate;
 
@@ -595,23 +604,298 @@ function beep() {
 // ---------------------------------------------------------------------------
 function renderWorkoutsTab() {
   const wrap = document.getElementById('workouts-view');
-  const active = activeWorkoutIds();
+  const sub = (key, label) => `<button type="button" class="seg-btn ${workoutsSub === key ? 'active' : ''}" data-sub="${key}">${label}</button>`;
+  wrap.innerHTML = `<div class="seg">${sub('lib', 'Biblioteca')}${sub('build', 'Montar treino')}</div><div id="wk-sub"></div>`;
+  wrap.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => setWorkoutsSub(b.dataset.sub)));
+  const box = wrap.querySelector('#wk-sub');
+  if (workoutsSub === 'lib') renderLibrary(box); else renderBuilder(box);
+}
+
+function setWorkoutsSub(key) {
+  workoutsSub = key;
+  saveUI({ workoutsSub });
+  renderWorkoutsTab();
+}
+
+// ---------------------------------------------------------------------------
+// BIBLIOTECA (tags com treinos; somente leitura + "Fazer hoje")
+// ---------------------------------------------------------------------------
+function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+
+function renderLibrary(box) {
+  const openTag = libOpenTag === undefined ? state.activeTagId : libOpenTag;
+  const tags = state.tags.filter((t) => !t.archived)
+    .sort((x, y) => (y.id === state.activeTagId) - (x.id === state.activeTagId));
+  const archived = state.tags.filter((t) => t.archived);
+  const mesoKey = currentWeekInfo(state.settings).mesoKey;
+
+  const cards = tags.map((t) => {
+    const ids = tagWorkoutIds(t.id);
+    const open = openTag === t.id;
+    const current = t.id === state.activeTagId;
+    let body = '';
+    if (open) {
+      const chips = ids.map((id) => {
+        const w = state.workouts[id];
+        return `<button type="button" class="tab-btn ${libOpenWorkout === id ? 'active' : ''}" style="--tab-color:${w.color}" data-lib-workout="${id}">${escapeHtml(wkLabel(w))}${w.archived ? ' <small>arq.</small>' : ''}</button>`;
+      }).join('');
+      const view = ids.includes(libOpenWorkout) ? renderLibraryWorkout(state.workouts[libOpenWorkout], mesoKey)
+        : (ids.length ? '<p class="ex-meta">Toque em um treino para ver os exercícios.</p>' : '<p class="ex-meta">Esta tag ainda não tem treinos.</p>');
+      body = `<div class="lib-actions">${current ? '' : `<button type="button" class="btn-primary lib-current" data-set-current="${t.id}">Tornar atual</button>`}<button type="button" class="btn-secondary" data-tag-menu="${t.id}">⋯ Opções</button></div>
+        <div class="tabs lib-chips">${chips}</div>${view}`;
+    }
+    return `<div class="card lib-tag">
+      <button type="button" class="lib-head" data-lib-tag="${t.id}" aria-expanded="${open}">
+        <span><b>${escapeHtml(t.name)}</b>${current ? '<span class="lib-badge">Treino Atual</span>' : ''}<span class="ex-meta">${plural(ids.length, 'treino')}</span></span>
+        <span class="lib-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
+      </button>${body}
+    </div>`;
+  }).join('');
+
+  const archivedCard = archived.length ? `<div class="card"><h2 style="font-size:16px;margin-bottom:6px">Tags arquivadas</h2>${archived.map((t) => `<div class="archive-row"><div><div class="archive-name">${escapeHtml(t.name)}</div><div class="ex-meta">${plural(tagWorkoutIds(t.id).length, 'treino')}</div></div><button type="button" class="btn-secondary" data-unarchive-tag="${t.id}">Reativar</button></div>`).join('')}</div>` : '';
+
+  box.innerHTML = `${cards}<button type="button" class="add-ex-btn" id="new-tag-btn">＋ Nova tag</button>${archivedCard}`;
+  wireLibrary(box);
+}
+
+// Visualização parecida com a tela Hoje, sem marcar, editar peso nem cronômetro.
+function renderLibraryWorkout(w, mesoKey) {
+  const rows = w.exercises.length
+    ? w.exercises.map((e) => renderReadonlyRow(e, mesoKey)).join('')
+    : '<div class="empty-state">Este treino ainda não tem exercícios.</div>';
+  return `<div class="lib-view" style="--wk-color:${w.color}">
+    <div class="workout-title-row"><span class="workout-dot" style="background:${w.color}"></span><div><h2>${escapeHtml(w.name)}</h2><div class="sub">${escapeHtml(w.subtitle)}</div></div></div>
+    <div class="workout-last">Último: ${daysAgoLabel(w.lastPerformedAt)}${w.archived ? ' · arquivado' : ''} · reps do ${mesoKey}</div>
+    ${w.warmup ? `<div class="warmup-note">Aquecimento: ${escapeHtml(w.warmup)}</div>` : ''}
+    <div class="exercise-list">${rows}</div>
+    <button type="button" class="btn-primary" data-do-today="${w.id}" style="margin-top:10px" ${w.exercises.length ? '' : 'disabled'}>Fazer hoje</button>
+  </div>`;
+}
+
+function renderReadonlyRow(e, mesoKey) {
+  const cat = e.exerciseId ? Catalog.get(e.exerciseId) : null;
+  const open = !!cat && expandedLib.has(e.id);
+  return `<div class="exercise-row lib-row" data-ex="${e.id}">
+    <div class="ex-body">
+      <div class="ex-head">
+        <div class="ex-name">${escapeHtml(Catalog.name(e))}</div>
+        ${cat ? `<button type="button" class="ex-chevron" data-media-toggle="${e.id}" aria-expanded="${open}" aria-controls="media-lib-${e.id}" aria-label="Ver execução de ${escapeHtml(cat.name_pt)}"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
+      </div>
+      ${open ? mediaPanelHTML('lib-' + e.id, cat) : ''}
+      <div class="ex-meta">${escapeHtml(e.grip)} · ${e.sets}x</div>
+      <div class="ex-target tnum">${escapeHtml(e.reps[mesoKey])} reps <span class="rest-tag">· descanso ${escapeHtml(e.rest)}</span></div>
+      ${e.notes ? `<div class="ex-notes">${escapeHtml(e.notes)}</div>` : ''}
+      <div class="lib-load tnum">${hasWeight(e) ? 'Carga: ' + escapeHtml(String(e.weight).replace('.', ',')) + ' kg' : 'Sem carga registrada'}</div>
+    </div>
+  </div>`;
+}
+
+function wireLibrary(box) {
+  box.querySelectorAll('[data-lib-tag]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.libTag;
+    const openNow = libOpenTag === undefined ? state.activeTagId : libOpenTag;
+    libOpenTag = openNow === id ? null : id;
+    libOpenWorkout = null;
+    saveUI({ libOpenTag, libOpenWorkout });
+    renderWorkoutsTab();
+  }));
+  box.querySelectorAll('[data-lib-workout]').forEach((b) => b.addEventListener('click', () => {
+    libOpenWorkout = libOpenWorkout === b.dataset.libWorkout ? null : b.dataset.libWorkout;
+    saveUI({ libOpenWorkout });
+    renderWorkoutsTab();
+  }));
+  box.querySelectorAll('[data-media-toggle]').forEach((b) => b.addEventListener('click', () => toggleMedia(b, expandedLib, 'lib-')));
+  box.querySelectorAll('[data-do-today]').forEach((b) => b.addEventListener('click', () => doToday(b.dataset.doToday)));
+  box.querySelectorAll('[data-set-current]').forEach((b) => b.addEventListener('click', () => setCurrentTag(b.dataset.setCurrent)));
+  box.querySelectorAll('[data-tag-menu]').forEach((b) => b.addEventListener('click', () => tagMenu(b.dataset.tagMenu)));
+  box.querySelectorAll('[data-unarchive-tag]').forEach((b) => b.addEventListener('click', () => {
+    const t = getTag(b.dataset.unarchiveTag);
+    t.archived = false;
+    Store.save();
+    renderAll();
+    showToast(`“${t.name}” reativada.`);
+  }));
+  const add = box.querySelector('#new-tag-btn');
+  if (add) add.addEventListener('click', createTag);
+}
+
+// Só hoje: abre o treino na tela Hoje sem mudar o treino atual.
+function doToday(wid) {
+  const w = state.workouts[wid];
+  if (!w) return;
+  if (state.today.workoutId !== wid) {
+    if (state.today.checked.length && !confirm('Há exercícios marcados no treino de hoje. Trocar de treino vai desmarcá-los. Continuar?')) return;
+    state.today.checked = [];
+  }
+  state.today.workoutId = wid;
+  state.today.fromLibrary = !activeWorkoutIds().includes(wid);
+  Store.save();
+  switchView('home');
+}
+
+// Passa a ser o treino de todos os dias (a tag anterior continua na Biblioteca).
+function setCurrentTag(tagId) {
+  const t = getTag(tagId);
+  if (!t || t.archived || tagId === state.activeTagId) return;
+  if (!tagActiveWorkoutIds(tagId).length) { alert('Essa tag ainda não tem treinos ativos. Monte ao menos um antes.'); return; }
+  const aviso = state.today.checked.length ? ' Os exercícios marcados hoje serão desmarcados.' : '';
+  if (!confirm(`Usar “${t.name}” como treino atual? “${activeTag().name}” continua salvo na Biblioteca.${aviso}`)) return;
+  state.activeTagId = tagId;
+  state.today.workoutId = null;
+  state.today.checked = [];
+  state.today.fromLibrary = false;
+  editTagId = tagId;
+  libOpenTag = tagId;
+  libOpenWorkout = null;
+  saveUI({ editTagId, libOpenTag, libOpenWorkout });
+  Store.save();
+  renderAll();
+  showToast(`“${t.name}” é o treino atual.`);
+}
+
+// ---------------------------------------------------------------------------
+// Tags: criar, renomear, duplicar, copiar treino, arquivar
+// ---------------------------------------------------------------------------
+function askName(msg, current) {
+  const v = prompt(msg, current || '');
+  return v === null ? null : v.trim().slice(0, 40);
+}
+
+function newTag(name) {
+  const t = { id: uid('tag'), name, archived: false };
+  state.tags.push(t);
+  return t;
+}
+
+function editTag(tagId) {
+  editTagId = tagId;
+  editorWorkoutId = null;
+  saveUI({ editTagId });
+  setWorkoutsSub('build');
+}
+
+function createTag() {
+  const name = askName('Nome da nova tag (ex.: Full Body):');
+  if (!name) return;
+  const t = newTag(name);
+  Store.save();
+  editTag(t.id);
+  showToast(`Tag “${name}” criada. Crie os treinos dela com ＋ Novo.`);
+}
+
+// Cópia independente (exercícios, séries e reps); a carga segue compartilhada pelo exercício.
+function copyWorkout(w, tagId) {
+  const taken = new Set(tagWorkoutIds(tagId).map((id) => wkLabel(state.workouts[id])));
+  const id = uid('wk');
+  const copy = JSON.parse(JSON.stringify(w));
+  state.workouts[id] = {
+    ...copy, id, tagId,
+    label: taken.has(wkLabel(w)) ? nextLabel(tagId) : wkLabel(w),
+    lastPerformedAt: null,
+    exercises: copy.exercises.map((e) => ({ ...e, id: uid('ex') })),
+  };
+  state.workoutOrder.push(id);
+  return id;
+}
+
+async function tagMenu(tagId) {
+  const t = getTag(tagId);
+  if (!t) return;
+  const current = tagId === state.activeTagId;
+  const options = [
+    { label: 'Renomear', value: 'rename' },
+    { label: 'Duplicar tag', value: 'dup' },
+    { label: 'Copiar um treino para outra tag', value: 'copy' },
+    { label: 'Editar em Montar treino', value: 'edit' },
+  ];
+  if (!current) options.push({ label: 'Arquivar tag', value: 'archive' });
+  const choice = await askChoice({ title: t.name, text: current ? 'Este é o treino atual.' : '', options });
+  if (choice === 'rename') {
+    const name = askName('Novo nome da tag:', t.name);
+    if (!name) return;
+    t.name = name;
+    Store.save();
+    renderAll();
+  } else if (choice === 'dup') {
+    const name = askName('Nome da cópia:', `${t.name} (cópia)`.slice(0, 40));
+    if (!name) return;
+    const ids = tagWorkoutIds(tagId);
+    const nt = newTag(name);
+    ids.forEach((id) => copyWorkout(state.workouts[id], nt.id));
+    libOpenTag = nt.id;
+    libOpenWorkout = null;
+    saveUI({ libOpenTag, libOpenWorkout });
+    Store.save();
+    renderAll();
+    showToast(`Tag “${name}” criada com ${plural(ids.length, 'treino')}.`);
+  } else if (choice === 'copy') {
+    await copyWorkoutFlow(tagId);
+  } else if (choice === 'edit') {
+    editTag(tagId);
+  } else if (choice === 'archive') {
+    if (!confirm(`Arquivar “${t.name}”? Ela sai da lista; o histórico e as cargas continuam guardados.`)) return;
+    t.archived = true;
+    const sel = state.workouts[state.today.workoutId];
+    if (sel && sel.tagId === tagId) { state.today.workoutId = null; state.today.checked = []; state.today.fromLibrary = false; }
+    if (editTagId === tagId) editTagId = null;
+    Store.save();
+    renderAll();
+    showToast(`“${t.name}” arquivada.`);
+  }
+}
+
+async function copyWorkoutFlow(tagId) {
+  const ids = tagWorkoutIds(tagId);
+  if (!ids.length) { alert('Essa tag não tem treinos para copiar.'); return; }
+  const wid = await askChoice({
+    title: 'Qual treino copiar?', text: '',
+    options: ids.map((id) => ({ label: `${wkLabel(state.workouts[id])} · ${state.workouts[id].subtitle || state.workouts[id].name}`, value: id })),
+  });
+  if (!wid) return;
+  const dest = await askChoice({
+    title: 'Copiar para qual tag?', text: '',
+    options: [...state.tags.filter((t) => t.id !== tagId && !t.archived).map((t) => ({ label: t.name, value: t.id })), { label: '＋ Nova tag…', value: 'new' }],
+  });
+  if (!dest) return;
+  let target = getTag(dest);
+  if (dest === 'new') {
+    const name = askName('Nome da nova tag:');
+    if (!name) return;
+    target = newTag(name);
+  }
+  copyWorkout(state.workouts[wid], target.id);
+  libOpenTag = target.id;
+  libOpenWorkout = null;
+  saveUI({ libOpenTag, libOpenWorkout });
+  Store.save();
+  renderAll();
+  showToast(`Treino copiado para “${target.name}”.`);
+}
+
+// ---------------------------------------------------------------------------
+// MONTAR TREINO (editor de uma tag)
+// ---------------------------------------------------------------------------
+function renderBuilder(wrap) {
+  if (!editTagId || !getTag(editTagId) || getTag(editTagId).archived) editTagId = state.activeTagId;
+  const current = editTagId === state.activeTagId;
+  const active = tagActiveWorkoutIds(editTagId);
   if (!editorWorkoutId || !active.includes(editorWorkoutId)) editorWorkoutId = active[0] || null;
-  const archived = allWorkoutIds().filter((id) => state.workouts[id].archived);
+  const archived = tagWorkoutIds(editTagId).filter((id) => state.workouts[id].archived);
+  const tagSelect = `<div class="field-row"><label for="edit-tag">Tag que você está montando</label><select id="edit-tag">${state.tags.filter((t) => !t.archived).map((t) => `<option value="${t.id}" ${t.id === editTagId ? 'selected' : ''}>${escapeHtml(t.name)}${t.id === state.activeTagId ? ' — Treino Atual' : ''}</option>`).join('')}</select></div>`;
   const tabs = active.map((id) => `<button class="tab-btn ${editorWorkoutId === id ? 'active' : ''}" style="--tab-color:${state.workouts[id].color}" data-tab="${id}">${escapeHtml(wkLabel(state.workouts[id]))}</button>`).join('')
     + '<button type="button" class="tab-btn tab-add" id="add-workout-btn" aria-label="Criar novo treino">＋ Novo</button>';
   const archivedCard = archived.length ? `
     <div class="card" style="margin-top:16px">
       <h2 style="font-size:16px;margin-bottom:4px">Treinos arquivados</h2>
-      <p class="ex-meta" style="margin-bottom:6px">Ficam fora das abas e da tela Hoje; o histórico e as cargas continuam guardados.</p>
+      <p class="ex-meta" style="margin-bottom:6px">Ficam fora das abas e da tela Hoje; dá para fazê-los pela Biblioteca. Histórico e cargas continuam guardados.</p>
       ${archived.map((id) => {
         const a = state.workouts[id];
-        return `<div class="archive-row"><div><div class="archive-name">${escapeHtml(a.name)} <span class="ex-meta">(${escapeHtml(wkLabel(a))})</span></div><div class="ex-meta">${escapeHtml(a.subtitle || 'sem subtítulo')} · ${a.exercises.length} exercício${a.exercises.length === 1 ? '' : 's'} · último: ${daysAgoLabel(a.lastPerformedAt)}</div></div><button type="button" class="btn-secondary" data-reactivate="${id}">Reativar</button></div>`;
+        return `<div class="archive-row"><div><div class="archive-name">${escapeHtml(a.name)} <span class="ex-meta">(${escapeHtml(wkLabel(a))})</span></div><div class="ex-meta">${escapeHtml(a.subtitle || 'sem subtítulo')} · ${plural(a.exercises.length, 'exercício')} · último: ${daysAgoLabel(a.lastPerformedAt)}</div></div><button type="button" class="btn-secondary" data-reactivate="${id}">Reativar</button></div>`;
       }).join('')}
     </div>` : '';
 
   if (!editorWorkoutId) {
-    wrap.innerHTML = `<div class="tabs">${tabs}</div><div class="card empty-state">Nenhum treino ativo. Crie um novo ou reative um arquivado.</div>${archivedCard}`;
+    wrap.innerHTML = `${tagSelect}<div class="tabs">${tabs}</div><div class="card empty-state">Nenhum treino ativo nesta tag. Toque em ＋ Novo.</div>${archivedCard}`;
     wireWorkoutsTop(wrap);
     return;
   }
@@ -619,8 +903,10 @@ function renderWorkoutsTab() {
   const w = state.workouts[editorWorkoutId];
   const info = currentWeekInfo(state.settings);
   const exCards = w.exercises.map((e, i) => renderEditorExercise(e, i, w.exercises.length)).join('');
+  const lastActive = current && active.length <= 1;
 
   wrap.innerHTML = `
+    ${tagSelect}
     <div class="tabs">${tabs}</div>
     <div class="card">
       <div class="field-row">
@@ -638,8 +924,8 @@ function renderWorkoutsTab() {
     </div>
     <div id="editor-exercises">${exCards}</div>
     <button class="add-ex-btn" id="add-ex-btn">+ adicionar exercício</button>
-    <button type="button" class="btn-secondary" id="archive-workout-btn" style="width:100%;margin-top:14px" ${active.length <= 1 ? 'disabled' : ''}>Arquivar este treino</button>
-    ${active.length <= 1 ? '<p class="ex-meta" style="text-align:center;margin-top:6px">É preciso manter ao menos um treino ativo.</p>' : ''}
+    <button type="button" class="btn-secondary" id="archive-workout-btn" style="width:100%;margin-top:14px" ${lastActive ? 'disabled' : ''}>Arquivar este treino</button>
+    ${lastActive ? '<p class="ex-meta" style="text-align:center;margin-top:6px">O treino atual precisa de ao menos um treino ativo.</p>' : ''}
     ${archivedCard}
     <div style="height:16px"></div>
     <div class="ex-meta" style="text-align:center">Mesociclo atual em destaque: ${info.mesoKey}</div>
@@ -654,6 +940,13 @@ function renderWorkoutsTab() {
 }
 
 function wireWorkoutsTop(wrap) {
+  const sel = wrap.querySelector('#edit-tag');
+  if (sel) sel.addEventListener('change', () => {
+    editTagId = sel.value;
+    editorWorkoutId = null;
+    saveUI({ editTagId });
+    renderWorkoutsTab();
+  });
   wrap.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
     editorWorkoutId = b.dataset.tab;
     saveUI({ editorWorkoutId });
@@ -667,7 +960,7 @@ function wireWorkoutsTop(wrap) {
 const WORKOUT_COLORS = ['#3b82f6', '#ef4444', '#f97316', '#eab308', '#8b5cf6', '#14b8a6', '#ec4899', '#84cc16', '#06b6d4', '#f43f5e'];
 
 function addWorkout() {
-  const tagId = state.activeTagId;
+  const tagId = editTagId || state.activeTagId;
   const id = uid('wk');
   const label = nextLabel(tagId);
   const inUse = new Set(tagWorkoutIds(tagId).map((x) => state.workouts[x].color)); // evita repetir cor dentro da tag
@@ -683,11 +976,11 @@ function addWorkout() {
 
 function archiveWorkout(id) {
   const w = state.workouts[id];
-  if (!w || activeWorkoutIds().length <= 1) return;
+  if (!w || (w.tagId === state.activeTagId && activeWorkoutIds().length <= 1)) return;
   if (!confirm(`Arquivar “${w.name}”? Ele some das abas e da tela Hoje, mas o histórico e as cargas ficam guardados. Você pode reativar em “Treinos arquivados”.`)) return;
   w.archived = true;
   if (state.today.workoutId === id) { state.today.workoutId = null; state.today.checked = []; }
-  editorWorkoutId = activeWorkoutIds()[0];
+  editorWorkoutId = tagActiveWorkoutIds(w.tagId)[0] || null;
   saveUI({ editorWorkoutId });
   Store.save();
   renderAll();
@@ -1076,6 +1369,7 @@ function wireSettingsView() {
     state = Store.data;
     Catalog.setCustom(state.customExercises);
     editorWorkoutId = null;
+    editTagId = null; libOpenTag = undefined; libOpenWorkout = null;
     renderAll();
     showToast('Dados resetados.');
   });
@@ -1125,6 +1419,7 @@ function importBackupJSON(file) {
       state = Store.data;
       Catalog.setCustom(state.customExercises);
       editorWorkoutId = null;
+      editTagId = null; libOpenTag = undefined; libOpenWorkout = null;
       unifySharedLoads();
       renderAll();
       showToast('Backup importado!');
@@ -1178,25 +1473,27 @@ function mediaPanelHTML(exId, cat) {
   return `<div class="ex-media" id="media-${exId}">${body}<div class="media-cap">${cap}</div></div>`;
 }
 
-function toggleMedia(btn) {
+function toggleMedia(btn, set = expandedMedia, prefix = '') {
   const exId = btn.dataset.mediaToggle;
   const ex = findExerciseById(exId);
   const cat = ex && ex.exerciseId ? Catalog.get(ex.exerciseId) : null;
   if (!cat) return;
-  const open = !expandedMedia.has(exId);
-  if (open) expandedMedia.add(exId); else expandedMedia.delete(exId);
+  const open = !set.has(exId);
+  if (open) set.add(exId); else set.delete(exId);
   btn.setAttribute('aria-expanded', String(open));
   const row = btn.closest('.exercise-row');
   row.querySelector('.ex-media')?.remove();
-  if (open) row.querySelector('.ex-head').insertAdjacentHTML('afterend', mediaPanelHTML(exId, cat));
+  if (open) row.querySelector('.ex-head').insertAdjacentHTML('afterend', mediaPanelHTML(prefix + exId, cat));
 }
 
 function wireMediaFallback() {
   // 'error' não borbulha: escuta na captura. Sem rede e sem cache -> mensagem em vez de imagem quebrada.
-  document.getElementById('home-view').addEventListener('error', (ev) => {
-    const frame = ev.target.closest && ev.target.closest('.media-frame');
-    if (frame) frame.outerHTML = MEDIA_FALLBACK('Não foi possível carregar a mídia agora. Depois de aberta uma vez com internet, ela fica disponível offline.');
-  }, true);
+  for (const id of ['home-view', 'workouts-view']) {
+    document.getElementById(id).addEventListener('error', (ev) => {
+      const frame = ev.target.closest && ev.target.closest('.media-frame');
+      if (frame) frame.outerHTML = MEDIA_FALLBACK('Não foi possível carregar a mídia agora. Depois de aberta uma vez com internet, ela fica disponível offline.');
+    }, true);
+  }
 }
 
 // ---------------------------------------------------------------------------

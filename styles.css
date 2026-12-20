@@ -377,3 +377,21 @@ button { font-family: inherit; }
 .evo-legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
 .evo-legend .item { display: flex; align-items: center; gap: 5px; }
 .evo-legend .dot { width: 8px; height: 8px; border-radius: 50%; }
+
+/* Biblioteca de treinos */
+.seg { display: flex; gap: 4px; background: var(--surface-2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
+.seg-btn { flex: 1; border: none; background: transparent; color: var(--text-dim); border-radius: 9px; padding: 10px 6px; font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer; }
+.seg-btn.active { background: var(--accent); color: #fff; }
+.lib-tag { padding: 0 14px; }
+.lib-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; background: none; border: none; color: var(--text); text-align: left; padding: 14px 0; font-family: inherit; font-size: 15px; cursor: pointer; }
+.lib-head .ex-meta { display: block; }
+.lib-badge { display: inline-block; margin-left: 8px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px; color: var(--success); background: var(--success-wash); border-radius: 6px; padding: 2px 6px; vertical-align: middle; }
+.lib-caret { color: var(--text-dim); }
+.lib-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+.lib-actions .lib-current { width: auto; flex: 1; padding: 10px; font-size: 14px; }
+.lib-actions .btn-secondary { margin-left: auto; }
+.lib-chips { margin-bottom: 10px; }
+.lib-view { border-top: 1px solid var(--border); padding: 10px 0 14px; }
+.lib-row { padding-left: 0; padding-right: 0; }
+.lib-load { font-size: 13px; font-weight: 700; margin-top: 4px; color: var(--text-dim); }
+.modal-card { max-height: 88vh; overflow-y: auto; }
