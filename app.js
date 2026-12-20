@@ -9,8 +9,22 @@ let calCursor = new Date(); // mês visível no calendário
 let calSelectedDate = null;
 
 // Treinos são dinâmicos: a ordem fica em state.workoutOrder; arquivados somem das abas mas mantêm o histórico.
+// Cada treino pertence a uma tag; a tag atual (state.activeTagId) é a que a tela Hoje mostra.
 function allWorkoutIds() { return state.workoutOrder.filter((id) => state.workouts[id]); }
-function activeWorkoutIds() { return allWorkoutIds().filter((id) => !state.workouts[id].archived); }
+function getTag(id) { return state.tags.find((t) => t.id === id) || null; }
+function activeTag() { return getTag(state.activeTagId); }
+function tagWorkoutIds(tagId) { return allWorkoutIds().filter((id) => state.workouts[id].tagId === tagId); }
+function tagActiveWorkoutIds(tagId) { return tagWorkoutIds(tagId).filter((id) => !state.workouts[id].archived); }
+function activeWorkoutIds() { return tagActiveWorkoutIds(state.activeTagId); }
+function wkLabel(w) { return w.label || w.id; }
+function nextLabel(tagId) {
+  const used = new Set(tagWorkoutIds(tagId).map((id) => wkLabel(state.workouts[id])));
+  const letter = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((l) => !used.has(l));
+  if (letter) return letter;
+  let n = 1;
+  while (used.has('T' + n)) n++;
+  return 'T' + n;
+}
 
 // Tela atual sobrevive ao "puxar para atualizar" (recarrega a página): guardada só na sessão.
 const UI_KEY = 'training-app:ui';
@@ -31,7 +45,8 @@ function boot() {
     Store.save();
   }
   const sel = state.workouts[state.today.workoutId];
-  if (state.today.workoutId && (!sel || sel.archived)) {
+  const foraDoAtual = sel && (sel.archived || sel.tagId !== state.activeTagId);
+  if (state.today.workoutId && (!sel || (foraDoAtual && !state.today.fromLibrary))) {
     state.today.workoutId = null;
     state.today.checked = [];
     Store.save();
@@ -49,6 +64,7 @@ function boot() {
   wireMigration();
   wireMediaFallback();
   wirePicker();
+  unifySharedLoads();
   renderAll();
   if (['workouts', 'calendar', 'evolution', 'settings'].includes(ui.view)) switchView(ui.view);
   setInterval(tickTimerDisplay, 1000);
@@ -80,6 +96,10 @@ function switchView(name) {
   document.querySelectorAll('.view').forEach((v) => (v.hidden = v.dataset.view !== name));
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   saveUI({ view: name });
+  if (name === 'home') renderHome();
+  else if (name === 'workouts') renderWorkoutsTab();
+  else if (name === 'calendar') renderCalendar();
+  else if (name === 'evolution') renderEvolution();
   window.scrollTo({ top: 0 });
 }
 
@@ -125,7 +145,7 @@ function renderHome() {
     const w = state.workouts[id];
     const active = state.today.workoutId === id;
     return `<button class="wk-btn ${active ? 'active' : ''}" style="--wk-color:${w.color}" data-pick="${id}">
-      ${id}<span class="wk-last">${daysAgoLabel(w.lastPerformedAt)}</span>
+      ${escapeHtml(wkLabel(w))}<span class="wk-last">${daysAgoLabel(w.lastPerformedAt)}</span>
     </button>`;
   }).join('');
 
@@ -174,8 +194,9 @@ function renderHome() {
       if (state.today.workoutId !== id) {
         state.today.workoutId = id;
         state.today.checked = [];
-        Store.save();
       }
+      state.today.fromLibrary = false;
+      Store.save();
       renderHome();
     });
   });
@@ -325,6 +346,48 @@ function seedWeightMemory() {
   if (n) Store.save();
 }
 
+// Mesmo exercício = mesma carga e recorde em qualquer treino/tag.
+function syncLoads(src) {
+  if (!src.exerciseId) return;
+  for (const w of Object.values(state.workouts)) {
+    for (const c of w.exercises) {
+      if (c === src || c.exerciseId !== src.exerciseId) continue;
+      c.weight = src.weight;
+      c.bestWeight = src.bestWeight;
+      c.weightUpdatedAt = src.weightUpdatedAt;
+    }
+  }
+}
+
+// Alinha cargas já divergentes (mesmo exercício em 2 treinos): vale a atualização mais recente.
+function unifySharedLoads() {
+  const groups = new Map();
+  for (const w of Object.values(state.workouts)) {
+    for (const c of w.exercises) {
+      if (!c.exerciseId) continue;
+      if (!groups.has(c.exerciseId)) groups.set(c.exerciseId, []);
+      groups.get(c.exerciseId).push(c);
+    }
+  }
+  let changed = 0;
+  for (const cells of groups.values()) {
+    if (cells.length < 2) continue;
+    const src = cells.filter(hasWeight).sort((x, y) => String(y.weightUpdatedAt || '').localeCompare(String(x.weightUpdatedAt || '')))[0];
+    if (!src) continue;
+    const bests = cells.map((c) => c.bestWeight).filter((n) => Number.isFinite(n));
+    const best = bests.length ? Math.max(...bests) : null;
+    for (const c of cells) {
+      if (c.weight === src.weight && c.bestWeight === best && c.weightUpdatedAt === src.weightUpdatedAt) continue;
+      c.weight = src.weight;
+      c.bestWeight = best;
+      c.weightUpdatedAt = src.weightUpdatedAt;
+      changed++;
+    }
+  }
+  if (changed) Store.save();
+  return changed;
+}
+
 function applyMemory(cell, mem) {
   cell.weight = mem.weight ?? '';
   cell.bestWeight = mem.bestWeight ?? null;
@@ -377,6 +440,7 @@ function saveWeight(exId, value) {
       showToast(`🏆 Novo recorde em ${Catalog.name(ex)}: ${numeric}kg!`);
     }
   }
+  syncLoads(ex);
   rememberWeight(ex);
   logWeightHistory(ex);
   Store.save();
@@ -534,7 +598,7 @@ function renderWorkoutsTab() {
   const active = activeWorkoutIds();
   if (!editorWorkoutId || !active.includes(editorWorkoutId)) editorWorkoutId = active[0] || null;
   const archived = allWorkoutIds().filter((id) => state.workouts[id].archived);
-  const tabs = active.map((id) => `<button class="tab-btn ${editorWorkoutId === id ? 'active' : ''}" style="--tab-color:${state.workouts[id].color}" data-tab="${id}">${id}</button>`).join('')
+  const tabs = active.map((id) => `<button class="tab-btn ${editorWorkoutId === id ? 'active' : ''}" style="--tab-color:${state.workouts[id].color}" data-tab="${id}">${escapeHtml(wkLabel(state.workouts[id]))}</button>`).join('')
     + '<button type="button" class="tab-btn tab-add" id="add-workout-btn" aria-label="Criar novo treino">＋ Novo</button>';
   const archivedCard = archived.length ? `
     <div class="card" style="margin-top:16px">
@@ -542,7 +606,7 @@ function renderWorkoutsTab() {
       <p class="ex-meta" style="margin-bottom:6px">Ficam fora das abas e da tela Hoje; o histórico e as cargas continuam guardados.</p>
       ${archived.map((id) => {
         const a = state.workouts[id];
-        return `<div class="archive-row"><div><div class="archive-name">${escapeHtml(a.name)} <span class="ex-meta">(${id})</span></div><div class="ex-meta">${escapeHtml(a.subtitle || 'sem subtítulo')} · ${a.exercises.length} exercício${a.exercises.length === 1 ? '' : 's'} · último: ${daysAgoLabel(a.lastPerformedAt)}</div></div><button type="button" class="btn-secondary" data-reactivate="${id}">Reativar</button></div>`;
+        return `<div class="archive-row"><div><div class="archive-name">${escapeHtml(a.name)} <span class="ex-meta">(${escapeHtml(wkLabel(a))})</span></div><div class="ex-meta">${escapeHtml(a.subtitle || 'sem subtítulo')} · ${a.exercises.length} exercício${a.exercises.length === 1 ? '' : 's'} · último: ${daysAgoLabel(a.lastPerformedAt)}</div></div><button type="button" class="btn-secondary" data-reactivate="${id}">Reativar</button></div>`;
       }).join('')}
     </div>` : '';
 
@@ -603,18 +667,18 @@ function wireWorkoutsTop(wrap) {
 const WORKOUT_COLORS = ['#3b82f6', '#ef4444', '#f97316', '#eab308', '#8b5cf6', '#14b8a6', '#ec4899', '#84cc16', '#06b6d4', '#f43f5e'];
 
 function addWorkout() {
-  const used = new Set(Object.keys(state.workouts));
-  let id = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((l) => !used.has(l));
-  if (!id) { let n = 1; while (used.has('T' + n)) n++; id = 'T' + n; }
-  const inUse = new Set(Object.values(state.workouts).map((x) => x.color)); // evita repetir cor, mesmo de arquivados
-  const color = WORKOUT_COLORS.find((c) => !inUse.has(c)) || WORKOUT_COLORS[used.size % WORKOUT_COLORS.length];
-  state.workouts[id] = { id, name: `Treino ${id}`, subtitle: '', color, warmup: '', lastPerformedAt: null, archived: false, exercises: [] };
+  const tagId = state.activeTagId;
+  const id = uid('wk');
+  const label = nextLabel(tagId);
+  const inUse = new Set(tagWorkoutIds(tagId).map((x) => state.workouts[x].color)); // evita repetir cor dentro da tag
+  const color = WORKOUT_COLORS.find((c) => !inUse.has(c)) || WORKOUT_COLORS[tagWorkoutIds(tagId).length % WORKOUT_COLORS.length];
+  state.workouts[id] = { id, tagId, label, name: `Treino ${label}`, subtitle: '', color, warmup: '', lastPerformedAt: null, archived: false, exercises: [] };
   state.workoutOrder.push(id);
   editorWorkoutId = id;
   saveUI({ editorWorkoutId });
   Store.save();
   renderAll();
-  showToast(`Treino ${id} criado. Adicione os exercícios abaixo.`);
+  showToast(`Treino ${label} criado. Adicione os exercícios abaixo.`);
 }
 
 function archiveWorkout(id) {
@@ -750,7 +814,9 @@ function calColor(wid) {
 function calLabel(wid) {
   if (wid === 'CARDIO') return 'Cardio';
   const w = state.workouts[wid];
-  return w ? w.name + (w.archived ? ' (arquivado)' : '') : wid;
+  if (!w) return wid;
+  const tag = state.tags.length > 1 ? getTag(w.tagId) : null;
+  return w.name + (tag ? ' · ' + tag.name : '') + (w.archived ? ' (arquivado)' : '');
 }
 
 function logsByDate() {
@@ -784,7 +850,9 @@ function renderCalendar() {
   }
 
   // legenda: treinos ativos + arquivados que têm registros + cardio
-  const legendIds = [...allWorkoutIds().filter((id) => !state.workouts[id].archived || state.logs.some((l) => l.workoutId === id)), 'CARDIO'];
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const inMonth = new Set(state.logs.filter((l) => l.dateISO.startsWith(monthPrefix)).map((l) => l.workoutId));
+  const legendIds = [...allWorkoutIds().filter((id) => inMonth.has(id) || activeWorkoutIds().includes(id)), 'CARDIO'];
   const legend = legendIds.map((k) => `<div class="item"><span class="dot" style="background:${calColor(k)}"></span>${escapeHtml(calLabel(k))}</div>`).join('');
 
   wrap.innerHTML = `
@@ -1034,7 +1102,7 @@ function exportWeightsCSV() {
   for (const id of allWorkoutIds()) {
     const w = state.workouts[id];
     for (const e of w.exercises) {
-      rows.push([w.name + (w.archived ? ' (arquivado)' : ''), Catalog.name(e), e.weight || '', e.weightUpdatedAt ? formatDatePt(e.weightUpdatedAt) : '', e.exerciseId || '']);
+      rows.push([calLabel(id), Catalog.name(e), e.weight || '', e.weightUpdatedAt ? formatDatePt(e.weightUpdatedAt) : '', e.exerciseId || '']);
     }
   }
   const csv = '﻿' + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
@@ -1057,6 +1125,7 @@ function importBackupJSON(file) {
       state = Store.data;
       Catalog.setCustom(state.customExercises);
       editorWorkoutId = null;
+      unifySharedLoads();
       renderAll();
       showToast('Backup importado!');
       maybeOfferMigration();
@@ -1264,18 +1333,9 @@ async function replaceExercise(w, cellId, cat) {
   const mem = state.weightMemory[cat.id];
   const memHas = !!mem && hasWeight(mem);
   const cur = hasWeight(old);
+  // carga é compartilhada: se o exercício escolhido já tem uma, é ela que vale em qualquer treino
   let choice = 'clear';
-  if (memHas && cur) {
-    choice = await askChoice({
-      title: 'Qual carga usar?',
-      text: `Você já treinou “${cat.name_pt}” com ${mem.weight} kg${mem.weightUpdatedAt ? ' (em ' + formatDatePt(mem.weightUpdatedAt) + ')' : ''}. A carga atual de “${Catalog.name(old)}” é ${old.weight} kg.`,
-      options: [
-        { label: `Usar a carga salva (${mem.weight} kg)`, value: 'memory', primary: true },
-        { label: `Manter a atual (${old.weight} kg)`, value: 'keep' },
-        { label: 'Começar sem carga', value: 'clear' },
-      ],
-    });
-  } else if (memHas) {
+  if (memHas) {
     choice = 'memory';
   } else if (cur) {
     choice = await askChoice({
@@ -1296,6 +1356,7 @@ async function replaceExercise(w, cellId, cat) {
   rememberWeight(old);
   w.exercises[idx] = cell; // mesma posição do treino
   state.retiredExercises.push({ ...old, retiredAt: todayISO(), retiredFrom: w.id, retiredReason: 'trocado', replacedBy: cell.id });
+  if (choice === 'keep') syncLoads(cell);
   rememberWeight(cell);
   Store.save();
   closePicker();
@@ -1412,6 +1473,7 @@ function runMigration() {
   // 3) vínculo por id (aborta sozinho se qualquer outro dado mudar)
   try {
     const rep = Catalog.apply(state);
+    unifySharedLoads();
     seedWeightMemory();
     seedWeightHistory();
     Store.save();

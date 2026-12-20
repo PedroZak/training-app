@@ -117,6 +117,8 @@ const Store = {
         ...WORKOUT_META[id],
         lastPerformedAt: null,
         archived: false,
+        tagId: 'tag_meu',
+        label: id,
         exercises: SEED_EXERCISES[id].map((e) => ({ id: uid('ex'), ...e, restSec: parseRestSeconds(e.rest) })),
       };
     }
@@ -131,6 +133,8 @@ const Store = {
       logs: [], // { id, workoutId, dateISO, completedAt, exerciseIds: [] }
       customExercises: [], // exercícios criados no seletor (id 'custom-…'); ficam no estado => entram no backup/restore
       workoutOrder: ['A', 'B', 'C', 'D'], // ordem das abas; treinos arquivados continuam aqui (histórico)
+      tags: [{ id: 'tag_meu', name: 'Meu treino', archived: false }], // conjuntos de treinos da Biblioteca
+      activeTagId: 'tag_meu', // a tag "Treino Atual": é a que a tela Hoje mostra
       retiredExercises: [], // células trocadas/removidas: mantidas para o calendário continuar mostrando os nomes
       weightMemory: {}, // exerciseId -> { weight, bestWeight, weightUpdatedAt }: a carga volta quando o exercício voltar
       weightLog: [], // { exerciseId, weight, dateISO } — 1 ponto por exercício por dia, para o gráfico de evolução
@@ -158,6 +162,17 @@ const Store = {
       w.exercises.forEach(backfillBest);
     }
     d.retiredExercises.forEach(backfillBest);
+    // Tags (Biblioteca): todo treino pertence a uma tag; uma delas é a atual. Aditivo: ids de treino não mudam.
+    if (!Array.isArray(d.tags)) d.tags = [];
+    d.tags = d.tags.filter((t) => t && t.id);
+    if (!d.tags.length) d.tags.push({ id: 'tag_meu', name: 'Meu treino', archived: false });
+    if (!d.tags.some((t) => t.id === d.activeTagId && !t.archived)) {
+      d.activeTagId = (d.tags.find((t) => !t.archived) || d.tags[0]).id;
+    }
+    for (const w of Object.values(d.workouts)) {
+      if (!d.tags.some((t) => t.id === w.tagId)) w.tagId = d.activeTagId;
+      if (!w.label) w.label = w.id;
+    }
     if (!Array.isArray(d.weightLog)) d.weightLog = [];
     if (!d.weightMemory || typeof d.weightMemory !== 'object') {
       d.weightMemory = {};
