@@ -395,3 +395,7 @@ button { font-family: inherit; }
 .lib-row { padding-left: 0; padding-right: 0; }
 .lib-load { font-size: 13px; font-weight: 700; margin-top: 4px; color: var(--text-dim); }
 .modal-card { max-height: 88vh; overflow-y: auto; }
+
+.lib-banner { border-left: 3px solid var(--wk-color, var(--accent)); }
+.lib-banner .btn-secondary { width: 100%; margin-top: 10px; }
+.lib-tag > p { padding-bottom: 14px; }

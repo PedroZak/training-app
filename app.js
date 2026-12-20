@@ -168,6 +168,15 @@ function renderHome() {
         <button type="button" class="${cardioDone ? 'btn-secondary cardio-done' : 'btn-primary cardio-btn'}" id="cardio-toggle-btn">${cardioDone ? '✓ Feito hoje' : 'Marcar como feito'}</button>
       </div>`;
 
+  // treino escolhido na Biblioteca (de outra tag ou arquivado): aviso e volta ao atual
+  const chosen = state.workouts[state.today.workoutId];
+  const outside = chosen && !activeWorkoutIds().includes(chosen.id);
+  const outsideBanner = outside ? `
+    <div class="card lib-banner" style="--wk-color:${chosen.color}">
+      <div><b>Treino da Biblioteca</b><div class="ex-meta">${escapeHtml(getTag(chosen.tagId)?.name || '')} · ${escapeHtml(chosen.name)}. Amanhã a tela volta ao seu treino atual.</div></div>
+      <button type="button" class="btn-secondary" id="back-current-btn">Voltar ao meu treino</button>
+    </div>` : '';
+
   const header = `
     <div class="card meso-banner" style="--meso-color:${mesoColor}">
       <div>
@@ -177,9 +186,10 @@ function renderHome() {
       <span class="pill" style="background:${mesoColor}29;color:${mesoColor}">${info.isDeload ? 'Deload · -40%' : info.mesoKey}</span>
     </div>
     <div class="card">
-      <div class="ex-meta">${WEEKDAY_NAMES[dow]}, ${formatDatePt(state.today.date).slice(0, 5)} · escolha o treino de hoje</div>
+      <div class="ex-meta">${WEEKDAY_NAMES[dow]}, ${formatDatePt(state.today.date).slice(0, 5)} · ${escapeHtml(activeTag().name)} · escolha o treino de hoje</div>
       <div class="today-pick">${wkButtons}</div>
     </div>
+    ${outsideBanner}
     ${cardioNote}
   `;
 
@@ -193,6 +203,16 @@ function renderHome() {
 
   wrap.innerHTML = header + body;
   wireWorkoutCardEvents(wrap, true);
+
+  const backBtn = wrap.querySelector('#back-current-btn');
+  if (backBtn) backBtn.addEventListener('click', () => {
+    if (state.today.checked.length && !confirm('Há exercícios marcados neste treino. Voltar vai desmarcá-los. Continuar?')) return;
+    state.today.workoutId = null;
+    state.today.checked = [];
+    state.today.fromLibrary = false;
+    Store.save();
+    renderHome();
+  });
 
   const cardioBtn = wrap.querySelector('#cardio-toggle-btn');
   if (cardioBtn) cardioBtn.addEventListener('click', toggleCardioDone);
