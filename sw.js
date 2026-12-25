@@ -1,4 +1,4 @@
-const CACHE_NAME = 'meu-treino-v10';
+const CACHE_NAME = 'meu-treino-v11';
 // Mídias do catálogo: cache próprio, cache-first, preenchido só quando abertas (sem precache).
 // Sobrevive às trocas de versão do app; se um arquivo de media/ for regenerado, suba este nome.
 const MEDIA_CACHE = 'meu-treino-media-v1';
@@ -9,6 +9,7 @@ const ASSETS = [
   './data.js',
   './app.js',
   './catalog.js',
+  './importar.js',
   './exercises.json',
   './exercise-map.json',
   './manifest.webmanifest',

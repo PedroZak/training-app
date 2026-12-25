@@ -399,3 +399,28 @@ button { font-family: inherit; }
 .lib-banner { border-left: 3px solid var(--wk-color, var(--accent)); }
 .lib-banner .btn-secondary { width: 100%; margin-top: 10px; }
 .lib-tag > p { padding-bottom: 14px; }
+
+/* Importar treino (JSON) */
+.import-sheet { z-index: 45; }
+#import-tag-btn { margin-top: 8px; }
+.import-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.import-body [hidden] { display: none !important; }
+.import-body .btn-secondary { width: 100%; }
+.import-body textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface-2); color: var(--text); font: 13px/1.4 ui-monospace, monospace; resize: vertical; }
+.imp-file { display: block; text-align: center; margin: 12px 0; cursor: pointer; }
+.imp-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.imp-file:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.imp-help { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; font-size: 14px; }
+.imp-help p { margin: 4px 0 10px; }
+#import-summary { font-size: 13px; line-height: 1.45; }
+#import-summary p { margin-bottom: 6px; }
+.imp-workout { margin-top: 14px; }
+.imp-workout h3 { font-size: 15px; font-weight: 800; margin-bottom: 4px; }
+.imp-row { border-top: 1px solid var(--border); padding: 9px 0; }
+.imp-name { font-size: 14px; font-weight: 700; }
+.imp-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.imp-actions .btn-secondary { padding: 9px; font-size: 13px; }
+.imp-footer { position: sticky; bottom: 0; background: var(--surface); padding: 10px 0 0; border-top: 1px solid var(--border); }
+.imp-footer-row { display: flex; gap: 8px; margin-top: 8px; }
+.imp-error { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--danger); color: var(--danger); font-size: 13px; line-height: 1.45; white-space: pre-line; }
+.imp-error[hidden] { display: none; }

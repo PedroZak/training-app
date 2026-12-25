@@ -73,6 +73,7 @@ function boot() {
   wireMigration();
   wireMediaFallback();
   wirePicker();
+  wireImport();
   unifySharedLoads();
   renderAll();
   if (['workouts', 'calendar', 'evolution', 'settings'].includes(ui.view)) switchView(ui.view);
@@ -674,7 +675,7 @@ function renderLibrary(box) {
 
   const archivedCard = archived.length ? `<div class="card"><h2 style="font-size:16px;margin-bottom:6px">Tags arquivadas</h2>${archived.map((t) => `<div class="archive-row"><div><div class="archive-name">${escapeHtml(t.name)}</div><div class="ex-meta">${plural(tagWorkoutIds(t.id).length, 'treino')}</div></div><button type="button" class="btn-secondary" data-unarchive-tag="${t.id}">Reativar</button></div>`).join('')}</div>` : '';
 
-  box.innerHTML = `${cards}<button type="button" class="add-ex-btn" id="new-tag-btn">＋ Nova tag</button>${archivedCard}`;
+  box.innerHTML = `${cards}<button type="button" class="add-ex-btn" id="new-tag-btn">＋ Nova tag</button><button type="button" class="add-ex-btn" id="import-tag-btn">⬆ Importar treino (JSON)</button>${archivedCard}`;
   wireLibrary(box);
 }
 
@@ -737,6 +738,7 @@ function wireLibrary(box) {
   }));
   const add = box.querySelector('#new-tag-btn');
   if (add) add.addEventListener('click', createTag);
+  box.querySelector('#import-tag-btn').addEventListener('click', openImport);
 }
 
 // Só hoje: abre o treino na tela Hoje sem mudar o treino atual.
@@ -1434,7 +1436,9 @@ function importBackupJSON(file) {
   reader.onload = () => {
     try {
       const parsed = JSON.parse(reader.result);
+      if (parsed.treinos) throw new Error('este é um treino, não um backup. Use Treinos → Biblioteca → Importar treino.');
       if (!parsed.workouts) throw new Error('formato inválido');
+      if (!confirm('Restaurar este backup SUBSTITUI tudo: treinos, histórico e cargas. Para só somar os treinos dele, cancele e use Treinos → Biblioteca → Importar treino. Substituir?')) return;
       Store.replaceAll(parsed);
       state = Store.data;
       Catalog.setCustom(state.customExercises);
@@ -1521,6 +1525,7 @@ function wireMediaFallback() {
 // ---------------------------------------------------------------------------
 let pickerWid = null;
 let pickerReplaceId = null; // id da célula que está sendo trocada (null = adicionando)
+let pickerOnPick = null; // só devolve o exercício escolhido, sem mexer em treino (importação)
 let pickerTimer = null;
 
 // Quanto cada exercício do catálogo já foi usado: aparece em treinos + em registros do calendário.
@@ -1543,10 +1548,12 @@ function fillSelect(sel, values, allLabel) {
     values.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
 }
 
-function openPicker(wid, replaceId) {
+function openPicker(wid, replaceId, onPick) {
   pickerWid = wid;
+  pickerOnPick = onPick || null;
+  document.getElementById('picker-custom').hidden = !!pickerOnPick;
   pickerReplaceId = replaceId || null;
-  document.getElementById('picker-title').textContent = pickerReplaceId ? 'Trocar exercício' : 'Adicionar exercício';
+  document.getElementById('picker-title').textContent = pickerOnPick ? 'Escolher equivalente' : (pickerReplaceId ? 'Trocar exercício' : 'Adicionar exercício');
   fillSelect(document.getElementById('picker-muscle'), Catalog.muscles(), 'Todos os músculos');
   fillSelect(document.getElementById('picker-equip'), Catalog.equipments(), 'Todo equipamento');
   document.getElementById('picker-q').value = '';
@@ -1561,6 +1568,7 @@ function closePicker() {
   document.getElementById('picker').hidden = true;
   pickerWid = null;
   pickerReplaceId = null;
+  pickerOnPick = null;
   document.getElementById('add-ex-btn')?.focus();
 }
 
@@ -1576,13 +1584,13 @@ function renderPickerList() {
     return;
   }
   const results = Catalog.search({ q, muscle, equipment, usage: usageCounts() });
-  const inWorkout = new Set(state.workouts[pickerWid].exercises.map((e) => e.exerciseId).filter(Boolean));
+  const inWorkout = new Set((state.workouts[pickerWid]?.exercises || []).map((e) => e.exerciseId).filter(Boolean));
   const filtered = q.trim() || muscle || equipment;
   const currentId = pickerReplaceId ? ((findExerciseById(pickerReplaceId) || {}).exerciseId || null) : null;
   count.textContent = `${results.length} exercício${results.length === 1 ? '' : 's'}${filtered ? '' : ' · os que você mais usa vêm primeiro'}`;
   if (results.length === 0) {
     list.innerHTML = `<div class="picker-empty">Nada encontrado${q.trim() ? ' para “' + escapeHtml(q.trim()) + '”' : ''}.` +
-      `<br><button type="button" class="btn-secondary" data-create-from-query>＋ Criar “${escapeHtml(q.trim() || 'novo exercício')}”</button></div>`;
+      (pickerOnPick ? '</div>' : `<br><button type="button" class="btn-secondary" data-create-from-query>＋ Criar “${escapeHtml(q.trim() || 'novo exercício')}”</button></div>`);
     return;
   }
   list.innerHTML = results.map((ex) => `
@@ -1621,6 +1629,7 @@ function scrollToLastEditorCard() {
 
 async function pickExercise(catalogId) {
   const cat = Catalog.get(catalogId);
+  if (cat && pickerOnPick) { const done = pickerOnPick; closePicker(); done(cat); return; }
   const w = state.workouts[pickerWid];
   if (!cat || !w) return;
   if (pickerReplaceId) return replaceExercise(w, pickerReplaceId, cat);

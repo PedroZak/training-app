@@ -150,10 +150,45 @@
     </div>
   </div>
 
+  <div class="picker import-sheet" id="import-sheet" hidden>
+    <div class="picker-sheet" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div class="picker-head">
+        <h2 id="import-title">Importar treino</h2>
+        <button type="button" class="icon-btn" id="import-close" aria-label="Fechar">✕</button>
+      </div>
+      <div class="import-body" id="import-body">
+        <div id="import-input-view">
+          <p class="ex-meta">Entra como uma tag nova na Biblioteca. Seus treinos, histórico e cargas não mudam.</p>
+          <label class="btn-primary imp-file">Escolher arquivo JSON
+            <input type="file" id="import-file" accept=".json,.txt,application/json,text/plain" class="imp-file-input">
+          </label>
+          <div class="field-row"><label for="import-text">Ou cole o texto</label><textarea id="import-text" rows="7" placeholder='{ "nome": "Full Body", "treinos": [ … ] }' autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></div>
+          <button type="button" class="btn-secondary" id="import-preview-btn">Ver prévia do texto</button>
+          <div class="imp-help"><b>Não tem o JSON?</b>
+            <p class="ex-meta">Copie as instruções e cole em qualquer IA junto com o treino (texto, foto ou PDF). Depois traga a resposta para cá. Backups do app também servem.</p>
+            <button type="button" class="btn-secondary" id="import-copy">Copiar instruções para IA</button>
+          </div>
+        </div>
+        <div id="import-preview-view" hidden>
+          <div class="field-row" id="import-plan-row" hidden><label for="import-plan">Tag do arquivo</label><select id="import-plan"></select></div>
+          <div class="field-row"><label for="import-name">Nome da nova tag</label><input type="text" id="import-name" maxlength="40" autocomplete="off"></div>
+          <div id="import-summary"></div>
+          <div id="import-list"></div>
+          <div class="imp-footer">
+            <button type="button" class="btn-primary" id="import-confirm">Importar como tag nova</button>
+            <div class="imp-footer-row"><button type="button" class="btn-secondary" id="import-back">Voltar</button><button type="button" class="btn-secondary" id="import-cancel">Cancelar</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="imp-error" id="import-error" role="alert" hidden></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="data.js"></script>
   <script src="catalog.js"></script>
+  <script src="importar.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
